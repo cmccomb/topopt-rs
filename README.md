@@ -20,7 +20,7 @@ iteration, without a visualization or terminal control codes:
 Iteration:    1  Objective:    123.457  Volume: 0.500  Change: 0.123
 ```
 
-![](https://raw.githubusercontent.com/cmccomb/topopt-rs/master/mbb.gif)
+![](https://raw.githubusercontent.com/cmccomb/topopt-rs/main/mbb.gif)
 
 Alternatively, we could set up with the same simulation explicitly:
 ```rust,no_run
