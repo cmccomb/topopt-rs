@@ -16,14 +16,14 @@ mod mocktave;
 ///
 /// It takes the following inputs
 /// - `nelx`, the number of elements in the *x* direction
-/// - `nely`, the number of elements in the *x* direction
+/// - `nely`, the number of elements in the *y* direction
 /// - `volume_fraction`, the volume fraction of material to be optimized for
 /// - `penalty` the penalty weight
 /// - `r_min`, the filter radius
 /// - `loads`, an optional `nelx+1`-by-`nely+1` matrix of `f64` tuples indicating the load applied to each node in *x*/*y* pairs.
 /// - `boundary`, an optional `nelx+1`-by-`nely+1` matrix of `bool` tuples indicating the degrees of freedom of each node in *x*/*y* pairs
-/// - `passive`, an optional `nelx`-by-`nely` matrix of `bool`s indicating elements which should be active (always void)
-/// - `active`, an optional `nelx`-by-`nely` matrix of `bool`s indicating elements which should be active (always filled)
+/// - `passive`, an optional `nely`-by-`nelx` mask of elements that must remain void
+/// - `active`, an optional `nely`-by-`nelx` mask of elements that must remain filled
 pub(crate) fn top(
     nelx: usize,
     nely: usize,
@@ -88,7 +88,10 @@ pub(crate) fn top(
     x
 }
 
-/// Solve the topology optimization problem specified in settings.
+/// Solve the topology optimization problem specified in `settings`.
+///
+/// The density matrix has `nely` rows and `nelx` columns. Index it by `(y, x)`,
+/// just like the element masks in [`Settings`].
 pub fn solve(settings: Settings) -> DMatrix<f64> {
     top(
         settings.nelx,
@@ -443,7 +446,25 @@ mod lk_tests {
     }
 }
 
-/// A settings struct, used to define boundary conditions, loads, and elements.
+/// Boundary conditions, loads, and elements for a rectangular mesh.
+///
+/// Node matrices use `(x, y)` indices, with `x` in `0..=nelx` from left to
+/// right and `y` in `0..=nely` from top to bottom. Element masks and the
+/// density returned by [`solve`] use `(y, x)` indices, with `y` in `0..nely`
+/// and `x` in `0..nelx`.
+///
+/// A 4-by-2 mesh has a 5-by-3 node grid. Fix the left edge and apply a
+/// vertical load at the middle node on the right edge.
+///
+/// ```
+/// use topopt::{solve, Settings};
+///
+/// let settings = Settings::new(4, 2, 0.5)
+///     .with_left_bc(true, true)
+///     .set_load(4, 1, 0.0, -1.0);
+/// let density = solve(settings);
+/// assert_eq!(density.shape(), (2, 4)); // 2 rows, 4 columns
+/// ```
 #[derive(Clone)]
 pub struct Settings {
     nelx: usize,
@@ -664,14 +685,17 @@ impl Settings {
         self.clone()
     }
 
-    /// Specify loading at every node. This matrix must shape `nely+1` &times; `nelx+1`, where each
-    /// element is a tuple defining whether or not the node is fixed in _x_ and _y_ directions.
+    /// Set the supports at every node. The matrix has `nelx + 1` rows and `nely + 1` columns.
+    /// At `(x, y)`, where `x` is in `0..=nelx` and `y` is in `0..=nely`, each pair
+    /// indicates whether motion is fixed in the x and y directions, respectively.
     pub fn with_bc(&mut self, boundary: DMatrix<(bool, bool)>) -> Self {
         self.boundary = boundary;
         self.clone()
     }
 
-    /// Set the boundary condition at a specific node. The arguments define the indices of the node to be loaded, and whether or not the node is fixed in the _x_ and _y_ directions.
+    /// Set the supports at node `(idx, jdx)`. The horizontal index `idx` is in
+    /// `0..=nelx` and the vertical index `jdx` is in `0..=nely`. Set `x` or `y`
+    /// to `true` to fix motion in that direction.
     pub fn set_bc(&mut self, idx: usize, jdx: usize, x: bool, y: bool) -> Self {
         self.boundary[(idx, jdx)] = (x, y);
         self.clone()
@@ -741,14 +765,17 @@ impl Settings {
         self.clone()
     }
 
-    /// Specify loading at every node. This matrix must shape `nely+1` &times; `nelx+1`, where each
-    /// element is a tuple defining the loading in _x_ and _y_ directions.
+    /// Set the loads at every node. The matrix has `nelx + 1` rows and `nely + 1` columns.
+    /// At `(x, y)`, where `x` is in `0..=nelx` and `y` is in `0..=nely`, each pair
+    /// gives the horizontal and vertical load components, respectively.
     pub fn with_loads(&mut self, loads: DMatrix<(f64, f64)>) -> Self {
         self.loads = loads;
         self.clone()
     }
 
-    /// Set a load at a specific node. The arguments define the indices of the node to be loaded, and the loads in the _x_ and _y_ directions.
+    /// Set the load at node `(idx, jdx)`. The horizontal index `idx` is in
+    /// `0..=nelx` and the vertical index `jdx` is in `0..=nely`. The arguments
+    /// `x` and `y` give the horizontal and vertical load components.
     pub fn set_load(&mut self, idx: usize, jdx: usize, x: f64, y: f64) -> Self {
         self.loads[(idx, jdx)] = (x, y);
         self.clone()
