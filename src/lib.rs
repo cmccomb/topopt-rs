@@ -582,9 +582,19 @@ impl Settings {
     }
 
     /// Specify the dimensions of the domain.
+    ///
+    /// Changing either dimension resets loads, boundary conditions, element masks,
+    /// and initial density to the defaults of [`Settings::new`] for the new size.
+    /// Volume fraction, filter radius and penalty weight are preserved. Requesting
+    /// the current dimensions leaves all settings unchanged.
     pub fn with_size(&mut self, nelx: usize, nely: usize) -> Self {
-        self.nelx = nelx;
-        self.nely = nely;
+        if (nelx, nely) != (self.nelx, self.nely) {
+            *self = Self {
+                filter_radius: self.filter_radius,
+                penalty_weight: self.penalty_weight,
+                ..Self::new(nelx, nely, self.volume_fraction)
+            };
+        }
         self.clone()
     }
 
@@ -785,6 +795,79 @@ impl Settings {
 #[cfg(test)]
 mod settings_tests {
     use super::*;
+
+    fn configured_settings() -> Settings {
+        let mut settings = Settings::new(4, 2, 0.35);
+        settings.with_filter_radius(2.5);
+        settings.with_penalty_weight(4.0);
+        settings.set_load(4, 2, 1.0, -2.0);
+        settings.set_bc(4, 2, true, true);
+        let mut active = DMatrix::from_element(2, 4, false);
+        active[(0, 0)] = true;
+        settings.with_active_elements(active);
+        let mut passive = DMatrix::from_element(2, 4, false);
+        passive[(1, 3)] = true;
+        settings.with_passive_elements(passive);
+        settings.x_init.fill(0.7);
+        settings
+    }
+
+    fn assert_settings_eq(actual: &Settings, expected: &Settings) {
+        assert_eq!((actual.nelx, actual.nely), (expected.nelx, expected.nely));
+        assert_eq!(actual.volume_fraction, expected.volume_fraction);
+        assert_eq!(actual.filter_radius, expected.filter_radius);
+        assert_eq!(actual.penalty_weight, expected.penalty_weight);
+        assert_eq!(actual.loads, expected.loads);
+        assert_eq!(actual.boundary, expected.boundary);
+        assert_eq!(actual.active, expected.active);
+        assert_eq!(actual.passive, expected.passive);
+        assert_eq!(actual.x_init, expected.x_init);
+    }
+
+    fn check_resize(nelx: usize, nely: usize) {
+        let mut settings = configured_settings();
+        let resized = settings.with_size(nelx, nely);
+        let mut expected = Settings::new(nelx, nely, 0.35);
+        expected.with_filter_radius(2.5);
+        expected.with_penalty_weight(4.0);
+        assert_settings_eq(&settings, &expected);
+        assert_settings_eq(&resized, &expected);
+
+        settings.set_load(nelx, nely, 0.0, -1.0);
+        settings.set_bc(nelx, nely, true, false);
+        assert_eq!(settings.loads[(nelx, nely)], (0.0, -1.0));
+        assert_eq!(settings.boundary[(nelx, nely)], (true, false));
+        assert_eq!(settings.loads.shape(), (nelx + 1, nely + 1));
+        assert_eq!(settings.boundary.shape(), (nelx + 1, nely + 1));
+        assert_eq!(settings.active.shape(), (nely, nelx));
+        assert_eq!(settings.passive.shape(), (nely, nelx));
+        assert_eq!(settings.x_init.shape(), (nely, nelx));
+    }
+
+    #[test]
+    fn resize_grows_settings_matrices() {
+        check_resize(6, 3);
+    }
+
+    #[test]
+    fn resize_shrinks_settings_matrices() {
+        check_resize(2, 1);
+    }
+
+    #[test]
+    fn resize_one_dimension_resets_settings_matrices() {
+        check_resize(4, 3);
+        check_resize(3, 2);
+    }
+
+    #[test]
+    fn resize_same_dimensions_preserves_all_settings() {
+        let mut settings = configured_settings();
+        let expected = settings.clone();
+        let resized = settings.with_size(4, 2);
+        assert_settings_eq(&settings, &expected);
+        assert_settings_eq(&resized, &expected);
+    }
 
     #[test]
     fn set_load_updates_assembled_vector() {
